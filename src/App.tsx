@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
   Code2,
@@ -12,6 +12,7 @@ import { defaultCostInputsFromConfig } from './lib/cost';
 import { parseImportedConfig } from './lib/importConfig';
 import { sanitizeConfigForExport } from './lib/sanitize';
 import { appendSimulatorAction, generateInitialTrace, type SimulatorAction } from './lib/simulator';
+import { getNextTabId } from './lib/tabNavigation';
 import { decodeConfigFromHash, encodeConfigToHash } from './lib/urlState';
 import { validateConfig } from './lib/validator';
 import type { CostInputs, SimulatedEvent, StudioConfig } from './types/grok';
@@ -25,6 +26,11 @@ import { ByokLiveConsolePanel } from './components/ByokLiveConsolePanel';
 
 type LeftTab = 'session' | 'tools';
 type RightTab = 'simulator' | 'exporter' | 'validator' | 'live';
+
+const LEFT_TAB_IDS: ReadonlyArray<LeftTab> = ['session', 'tools'];
+const RIGHT_TAB_IDS: ReadonlyArray<RightTab> = ['simulator', 'exporter', 'validator', 'live'];
+const TAB_FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-cyan-400 dark:focus-visible:ring-offset-zinc-900';
 
 function loadInitialState(): { config: StudioConfig; presetId: string | null } {
   if (typeof window !== 'undefined' && window.location.hash) {
@@ -48,6 +54,26 @@ export default function App() {
 
   const [leftTab, setLeftTab] = useState<LeftTab>('session');
   const [rightTab, setRightTab] = useState<RightTab>('simulator');
+  const leftTabRefs = useRef<Partial<Record<LeftTab, HTMLButtonElement | null>>>({});
+  const rightTabRefs = useRef<Partial<Record<RightTab, HTMLButtonElement | null>>>({});
+
+  const handleLeftTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentId: LeftTab) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const nextId = getNextTabId(LEFT_TAB_IDS, currentId, e.key);
+    if (!nextId) return;
+    e.preventDefault();
+    setLeftTab(nextId);
+    leftTabRefs.current[nextId]?.focus();
+  };
+
+  const handleRightTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentId: RightTab) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const nextId = getNextTabId(RIGHT_TAB_IDS, currentId, e.key);
+    if (!nextId) return;
+    e.preventDefault();
+    setRightTab(nextId);
+    rightTabRefs.current[nextId]?.focus();
+  };
   const [mobilePane, setMobilePane] = useState<'builder' | 'workspace'>('workspace');
 
   const [costInputs, setCostInputs] = useState<CostInputs>(() => defaultCostInputsFromConfig(initial.config));
@@ -287,11 +313,25 @@ export default function App() {
         <section
           className={`lg:col-span-5 flex flex-col space-y-3 ${mobilePane === 'builder' ? 'block' : 'hidden lg:flex'}`}
         >
-          <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-1">
+          <div
+            role="tablist"
+            aria-label="Builder configuration sections"
+            aria-orientation="horizontal"
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-1"
+          >
             <button
+              ref={(el) => {
+                leftTabRefs.current.session = el;
+              }}
+              id="left-tab-session"
               type="button"
+              role="tab"
+              aria-selected={leftTab === 'session'}
+              aria-controls="left-tabpanel-session"
+              tabIndex={leftTab === 'session' ? 0 : -1}
               onClick={() => setLeftTab('session')}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+              onKeyDown={(e) => handleLeftTabKeyDown(e, 'session')}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${TAB_FOCUS_RING} ${
                 leftTab === 'session'
                   ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 shadow-xs'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
@@ -301,9 +341,18 @@ export default function App() {
               Session &amp; Audio
             </button>
             <button
+              ref={(el) => {
+                leftTabRefs.current.tools = el;
+              }}
+              id="left-tab-tools"
               type="button"
+              role="tab"
+              aria-selected={leftTab === 'tools'}
+              aria-controls="left-tabpanel-tools"
+              tabIndex={leftTab === 'tools' ? 0 : -1}
               onClick={() => setLeftTab('tools')}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+              onKeyDown={(e) => handleLeftTabKeyDown(e, 'tools')}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${TAB_FOCUS_RING} ${
                 leftTab === 'tools'
                   ? 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 shadow-xs'
                   : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
@@ -317,7 +366,12 @@ export default function App() {
             </button>
           </div>
 
-          <div className="lg:max-h-[calc(100vh-195px)] lg:overflow-y-auto lg:pr-1">
+          <div
+            role="tabpanel"
+            id={`left-tabpanel-${leftTab}`}
+            aria-labelledby={`left-tab-${leftTab}`}
+            className="lg:max-h-[calc(100vh-195px)] lg:overflow-y-auto lg:pr-1"
+          >
             {leftTab === 'session' ? (
               <SessionAudioPanel
                 config={config}
@@ -334,16 +388,30 @@ export default function App() {
         <section
           className={`lg:col-span-7 flex flex-col space-y-3 ${mobilePane === 'workspace' ? 'block' : 'hidden lg:flex'}`}
         >
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-1">
+          <div
+            role="tablist"
+            aria-label="Workspace views"
+            aria-orientation="horizontal"
+            className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/70 p-1"
+          >
             {rightTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = rightTab === tab.id;
               return (
                 <button
                   key={tab.id}
+                  ref={(el) => {
+                    rightTabRefs.current[tab.id] = el;
+                  }}
+                  id={`right-tab-${tab.id}`}
                   type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-controls={`right-tabpanel-${tab.id}`}
+                  tabIndex={isActive ? 0 : -1}
                   onClick={() => setRightTab(tab.id)}
-                  className={`flex flex-1 min-w-[130px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  onKeyDown={(e) => handleRightTabKeyDown(e, tab.id)}
+                  className={`flex flex-1 min-w-[130px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${TAB_FOCUS_RING} ${
                     isActive
                       ? 'bg-cyan-600 text-white shadow-xs'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
@@ -367,7 +435,12 @@ export default function App() {
             })}
           </div>
 
-          <div className="lg:max-h-[calc(100vh-195px)] lg:overflow-y-auto lg:pr-1">
+          <div
+            role="tabpanel"
+            id={`right-tabpanel-${rightTab}`}
+            aria-labelledby={`right-tab-${rightTab}`}
+            className="lg:max-h-[calc(100vh-195px)] lg:overflow-y-auto lg:pr-1"
+          >
             {rightTab === 'simulator' && (
               <ProtocolSimulatorPanel
                 config={config}

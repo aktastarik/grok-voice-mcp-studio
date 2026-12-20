@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Check,
   Code2,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { PCM_SAMPLE_RATES, PRICING_RATES, TTS_SPEECH_TAGS } from '../data/catalog';
 import { buildAllExports, type ExportTabId } from '../lib/exporters';
+import { getNextTabId } from '../lib/tabNavigation';
 import type { PcmSampleRate, RestTtsConfig, StudioConfig } from '../types/grok';
 
 interface CodeExporterPanelProps {
@@ -31,11 +32,22 @@ const TTS_CODECS: Array<{ id: RestTtsConfig['codec']; label: string }> = [
 
 export function CodeExporterPanel({ config, onChange, onNotify }: CodeExporterPanelProps) {
   const [activeTab, setActiveTab] = useState<ExportTabId>('session-json');
+  const tabRefs = useRef<Partial<Record<ExportTabId, HTMLButtonElement | null>>>({});
   const [sanitize, setSanitize] = useState(true);
   const [copied, setCopied] = useState(false);
 
   const artifacts = useMemo(() => buildAllExports(config, sanitize), [config, sanitize]);
   const activeArtifact = artifacts.find((a) => a.id === activeTab) ?? artifacts[0];
+  const tabIds = useMemo(() => artifacts.map((a) => a.id), [artifacts]);
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentId: ExportTabId) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const nextId = getNextTabId(tabIds, currentId, e.key);
+    if (!nextId) return;
+    e.preventDefault();
+    setActiveTab(nextId);
+    tabRefs.current[nextId]?.focus();
+  };
 
   const handleCopy = async () => {
     try {
@@ -104,24 +116,47 @@ export function CodeExporterPanel({ config, onChange, onNotify }: CodeExporterPa
         </div>
 
         {/* 6 Export Tabs */}
-        <div className="mt-4 flex flex-wrap gap-1.5 border-t border-zinc-200 dark:border-zinc-800 pt-3">
-          {artifacts.map((art) => (
-            <button
-              key={art.id}
-              type="button"
-              onClick={() => setActiveTab(art.id)}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                activeArtifact.id === art.id
-                  ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 shadow-xs'
-                  : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
-              }`}
-            >
-              {art.label}
-            </button>
-          ))}
+        <div
+          role="tablist"
+          aria-label="Export code formats"
+          aria-orientation="horizontal"
+          className="mt-4 flex flex-wrap gap-1.5 border-t border-zinc-200 dark:border-zinc-800 pt-3"
+        >
+          {artifacts.map((art) => {
+            const isActive = activeArtifact.id === art.id;
+            return (
+              <button
+                key={art.id}
+                ref={(el) => {
+                  tabRefs.current[art.id] = el;
+                }}
+                id={`exporter-tab-${art.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                aria-controls={`exporter-tabpanel-${art.id}`}
+                tabIndex={isActive ? 0 : -1}
+                onClick={() => setActiveTab(art.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, art.id)}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-cyan-400 dark:focus-visible:ring-offset-zinc-900 ${
+                  isActive
+                    ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 shadow-xs'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100'
+                }`}
+              >
+                {art.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
+      <div
+        role="tabpanel"
+        id={`exporter-tabpanel-${activeArtifact.id}`}
+        aria-labelledby={`exporter-tab-${activeArtifact.id}`}
+        className="space-y-4"
+      >
       {/* Interactive REST TTS Speech Tag Composer */}
       {activeArtifact.id === 'rest-tts' && (
         <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 p-4 space-y-3">
@@ -284,6 +319,7 @@ export function CodeExporterPanel({ config, onChange, onNotify }: CodeExporterPa
             </code>
           </pre>
         </div>
+      </div>
       </div>
     </div>
   );
