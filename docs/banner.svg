@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090b" />
+      <stop offset="55%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#09090b" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="50%" stop-color="#818cf8" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.12" />
+      <stop offset="50%" stop-color="#818cf8" stop-opacity="0.42" />
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0.12" />
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#ffffff" stroke-opacity="0.04" stroke-width="1" />
+    </pattern>
+  </defs>
+  <rect width="1200" height="320" rx="20" fill="url(#bg)" />
+  <rect width="1200" height="320" rx="20" fill="url(#grid)" />
+  <rect x="1" y="1" width="1198" height="318" rx="19" stroke="#27272a" stroke-width="2" />
+
+  <!-- Background acoustic waveform -->
+  <path d="M0 245 Q 110 190, 220 245 T 440 245 T 660 245 T 880 245 T 1100 245 T 1200 245" stroke="url(#wave)" stroke-width="3" fill="none" />
+  <path d="M0 262 Q 130 212, 260 262 T 520 262 T 780 262 T 1040 262 T 1200 262" stroke="url(#wave)" stroke-width="1.5" fill="none" />
+
+  <!-- Emblem -->
+  <g transform="translate(72, 86)">
+    <rect width="116" height="116" rx="26" fill="#18181b" stroke="url(#accent)" stroke-width="2.5" />
+    <rect x="26" y="48" width="8" height="20" rx="4" fill="#38bdf8" />
+    <rect x="41" y="32" width="8" height="52" rx="4" fill="#60a5fa" />
+    <rect x="56" y="20" width="8" height="76" rx="4" fill="#818cf8" />
+    <rect x="71" y="36" width="8" height="44" rx="4" fill="#34d399" />
+    <rect x="86" y="50" width="8" height="16" rx="4" fill="#2dd4bf" />
+  </g>
+
+  <!-- Title & Subtitle -->
+  <text x="220" y="132" fill="#fafafa" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="44" font-weight="800" letter-spacing="-0.02em">Grok Voice MCP Studio</text>
+  <text x="220" y="174" fill="#a1a1aa" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="20" font-weight="500">Interactive Studio, Protocol Simulator, Spec Validator &amp; Exporter for Grok Voice 3.0 + Remote MCP</text>
+
+  <!-- Feature Chips -->
+  <g transform="translate(220, 200)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600">
+    <rect x="0" y="0" width="176" height="32" rx="16" fill="#0ea5e9" fill-opacity="0.14" stroke="#38bdf8" stroke-opacity="0.45" />
+    <text x="88" y="20" fill="#7dd3fc" text-anchor="middle">grok-voice-latest</text>
+
+    <rect x="188" y="0" width="158" height="32" rx="16" fill="#6366f1" fill-opacity="0.16" stroke="#818cf8" stroke-opacity="0.45" />
+    <text x="267" y="20" fill="#c7d2fe" text-anchor="middle">28 Voices + Opus</text>
+
+    <rect x="358" y="0" width="164" height="32" rx="16" fill="#10b981" fill-opacity="0.14" stroke="#34d399" stroke-opacity="0.45" />
+    <text x="440" y="20" fill="#6ee7b7" text-anchor="middle">Remote MCP Native</text>
+
+    <rect x="534" y="0" width="168" height="32" rx="16" fill="#f59e0b" fill-opacity="0.14" stroke="#fbbf24" stroke-opacity="0.45" />
+    <text x="618" y="20" fill="#fde68a" text-anchor="middle">Zero Login / BYOK</text>
+  </g>
+</svg>
