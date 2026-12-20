@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { STUDIO_PRESETS, cloneConfig, getDefaultConfig } from './data/presets';
 import { defaultCostInputsFromConfig } from './lib/cost';
+import { parseImportedConfig } from './lib/importConfig';
 import { sanitizeConfigForExport } from './lib/sanitize';
 import { appendSimulatorAction, generateInitialTrace, type SimulatorAction } from './lib/simulator';
 import { decodeConfigFromHash, encodeConfigToHash } from './lib/urlState';
@@ -167,18 +168,21 @@ export default function App() {
   const handleImportJson = async (file: File) => {
     try {
       const raw = await file.text();
-      const parsed = JSON.parse(raw) as Partial<StudioConfig>;
-      if (!parsed || typeof parsed !== 'object' || !parsed.model || !parsed.audio || !Array.isArray(parsed.tools)) {
-        notify('Invalid config JSON: missing required model, audio, or tools fields.');
+      const result = parseImportedConfig(raw);
+      if (!result.ok) {
+        notify(result.error);
         return;
       }
-      const imported = parsed as StudioConfig;
-      setConfig(imported);
+      setConfig(result.config);
       setActivePresetId(null);
-      setCostInputs(defaultCostInputsFromConfig(imported));
-      notify(`Imported configuration from ${file.name}`);
+      setCostInputs(defaultCostInputsFromConfig(result.config));
+      notify(
+        result.warnings.length > 0
+          ? `Imported ${file.name} (${result.warnings.length} missing field${result.warnings.length === 1 ? '' : 's'} defaulted)`
+          : `Imported configuration from ${file.name}`
+      );
     } catch {
-      notify('Failed to parse JSON file.');
+      notify('Failed to read JSON file.');
     }
   };
 
