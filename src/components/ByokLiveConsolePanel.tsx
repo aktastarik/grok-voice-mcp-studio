@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   ChevronDown,
@@ -24,6 +25,17 @@ import {
   buildSessionUpdateEvent,
   getRealtimeWsUrl,
 } from '../lib/schema';
+import {
+  clampEphemeralTokenTtl,
+  classifyRealtimeServerError,
+  classifyWebSocketClose,
+  maskSensitiveText,
+  mintEphemeralToken,
+  redactSensitivePayload,
+  shouldAutoRetryLiveError,
+  type LiveConnectionStatus,
+  type LiveSessionError,
+} from '../lib/liveSession';
 import { JsonViewer } from './JsonViewer';
 
 interface ByokLiveConsolePanelProps {
@@ -39,8 +51,6 @@ interface LiveLogEntry {
   summary: string;
   payload?: unknown;
 }
-
-type ConnectionStatus = 'disconnected' | 'minting' | 'connecting' | 'connected' | 'error';
 
 function nowClock(): string {
   return new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -77,7 +87,8 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
   const [authMode, setAuthMode] = useState<'token_server' | 'direct_token'>('token_server');
   const [tokenServerUrl, setTokenServerUrl] = useState('http://localhost:8787/session');
   const [ephemeralToken, setEphemeralToken] = useState('');
-  const [status, setStatus] = useState<ConnectionStatus>('disconnected');
+  const [status, setStatus] = useState<LiveConnectionStatus>('disconnected');
+  const [lastError, setLastError] = useState<LiveSessionError | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState('Hello Grok! Give me a two-sentence summary of your active tools.');
   const [micActive, setMicActive] = useState(false);
@@ -86,6 +97,8 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
   const [expandedLogIds, setExpandedLogIds] = useState<Set<string>>(() => new Set());
 
   const wsRef = useRef<WebSocket | null>(null);
+  const wsHadErrorRef = useRef(false);
+  const manualCloseRef = useRef(false);
   const seqRef = useRef(0);
   const micStreamRef = useRef<MediaStream | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
@@ -101,8 +114,8 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
       time: nowClock(),
       direction,
       type,
-      summary,
-      payload,
+      summary: maskSensitiveText(summary),
+      payload: payload !== undefined ? redactSensitivePayload(payload) : undefined,
     };
     setLogs((prev) => [...prev.slice(-149), entry]);
   };
@@ -119,24 +132,42 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
     setMicActive(false);
   };
 
+  const closeActiveSocket = (reason: string) => {
+    const active = wsRef.current;
+    wsRef.current = null;
+    if (active) {
+      manualCloseRef.current = true;
+      active.onopen = null;
+      active.onmessage = null;
+      active.onerror = null;
+      active.onclose = null;
+      active.close(1000, reason);
+    }
+  };
+
   const disconnect = () => {
     stopMic();
-    if (wsRef.current) {
-      wsRef.current.close(1000, 'User disconnected');
-      wsRef.current = null;
-    }
+    closeActiveSocket('User disconnected');
     if (playCtxRef.current) {
       playCtxRef.current.close().catch(() => {});
       playCtxRef.current = null;
       nextPlayTimeRef.current = 0;
     }
+    setLastError(null);
     setStatus('disconnected');
   };
+
+  // Clear stale live conversation_id if user switches target host or model while disconnected
+  useEffect(() => {
+    if (status !== 'connected' && status !== 'connecting') {
+      setConversationId(null);
+    }
+  }, [config.apiHost, config.model, status]);
 
   useEffect(() => {
     return () => {
       stopMic();
-      wsRef.current?.close(1000, 'Component unmount');
+      closeActiveSocket('Component unmount');
       playCtxRef.current?.close().catch(() => {});
     };
   }, []);
@@ -168,38 +199,68 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
     }
   };
 
-  const sendJson = (payload: Record<string, unknown>, summary: string) => {
+  const sendJson = (
+    payload: Record<string, unknown>,
+    summary: string,
+    logPayload: Record<string, unknown> = payload
+  ) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       onNotify('Connect to Grok Realtime WebSocket first.');
       return;
     }
     wsRef.current.send(JSON.stringify(payload));
-    appendLog('client', String(payload.type ?? 'json'), summary, payload);
+    appendLog('client', String(payload.type ?? 'json'), summary, logPayload);
   };
 
   const connect = async (resumePrevious = false) => {
     disconnect();
+    setLastError(null);
     let token = ephemeralToken.trim();
 
     if (authMode === 'token_server') {
+      const ttlSeconds = clampEphemeralTokenTtl(config.ephemeralTokenTtlSeconds);
       setStatus('minting');
-      appendLog('system', 'token.mint', `Requesting ephemeral token via POST ${tokenServerUrl}`);
-      try {
-        const resp = await fetch(tokenServerUrl, { method: 'POST' });
-        if (!resp.ok) {
-          const errText = await resp.text();
-          throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 160)}`);
+      appendLog(
+        'system',
+        'token.mint',
+        `Requesting ephemeral token via POST ${tokenServerUrl} (apiHost=${config.apiHost}, ttl=${ttlSeconds}s)`,
+        {
+          endpoint: tokenServerUrl,
+          body: {
+            apiHost: config.apiHost,
+            expires_after: { seconds: ttlSeconds },
+          },
         }
-        const data = (await resp.json()) as { client_secret?: { value?: string }; value?: string };
-        token = data.client_secret?.value ?? data.value ?? '';
-        if (!token) throw new Error('Token server response did not contain client_secret.value');
-        appendLog('system', 'token.ready', 'Ephemeral client secret minted (kept in memory only)');
-      } catch (err) {
+      );
+
+      // Single attempt only — never auto-retry permanent HTTP 403/401 or billing failures.
+      const mintResult = await mintEphemeralToken({
+        tokenServerUrl,
+        config,
+      });
+
+      if (!mintResult.ok) {
+        const mintError = mintResult.error;
         setStatus('error');
-        appendLog('system', 'token.error', `Failed to mint token: ${String(err)}`);
-        onNotify('Could not reach local token server. Run: XAI_API_KEY=... node examples/token-server.mjs');
+        setLastError(mintError);
+        appendLog(
+          'system',
+          'token.error',
+          `${mintError.title}: ${mintError.message}${mintError.detail ? ` (${mintError.detail})` : ''}`,
+          {
+            category: mintError.category,
+            httpStatus: mintError.httpStatus,
+            retryable: mintError.retryable,
+            autoRetryAllowed: shouldAutoRetryLiveError(mintError),
+            detail: mintError.detail,
+          }
+        );
+        onNotify(`${mintError.title}: ${mintError.message}`);
         return;
       }
+
+      token = mintResult.token;
+      appendLog('system', 'token.ready', 'Ephemeral client secret minted (kept in memory only)');
     } else if (!token) {
       onNotify('Paste an ephemeral client secret token first (from POST /v1/realtime/client_secrets).');
       return;
@@ -208,7 +269,9 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
     const resumeId = resumePrevious && config.resumption.enabled && conversationId ? conversationId : undefined;
     const wsUrl = getRealtimeWsUrl(config, resumeId);
     setStatus('connecting');
-    appendLog('client', 'ws.connect', `Opening ${wsUrl} with subprotocol xai-client-secret.<redacted>`);
+    wsHadErrorRef.current = false;
+    manualCloseRef.current = false;
+    appendLog('client', 'ws.connect', `Opening ${wsUrl} with subprotocol xai-client-secret.<REDACTED>`);
 
     try {
       const ws = new WebSocket(wsUrl, [`xai-client-secret.${token}`]);
@@ -216,11 +279,14 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         setStatus('connected');
+        setLastError(null);
         appendLog('system', 'ws.open', 'WebSocket connected — awaiting session.created');
       };
 
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
         if (event.data instanceof ArrayBuffer) {
           const bytes = new Uint8Array(event.data);
           playPcm16Bytes(bytes);
@@ -235,10 +301,24 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
             const sessionObj = parsed.session as Record<string, unknown> | undefined;
             const cid = typeof sessionObj?.conversation_id === 'string' ? sessionObj.conversation_id : null;
             if (cid) setConversationId(cid);
-            appendLog('server', evType, `Session created${cid ? ` (conversation_id=${cid})` : ''}`, parsed);
-            const updatePayload = buildSessionUpdateEvent(configRef.current, { sanitize: false });
-            ws.send(JSON.stringify(updatePayload));
-            appendLog('client', 'session.update', 'Auto-sent current Studio session.update payload', updatePayload);
+            appendLog('server', evType, `Session created${cid ? ` (live conversation_id=${cid})` : ''}`, parsed);
+            const wireUpdatePayload = buildSessionUpdateEvent(configRef.current, { sanitize: false });
+            const logUpdatePayload = buildSessionUpdateEvent(configRef.current, { sanitize: true });
+            ws.send(JSON.stringify(wireUpdatePayload));
+            appendLog(
+              'client',
+              'session.update',
+              'Auto-sent current Studio session.update payload (secrets redacted in log)',
+              logUpdatePayload
+            );
+            return;
+          }
+
+          if (evType === 'error') {
+            const serverErr = classifyRealtimeServerError(parsed);
+            setLastError(serverErr);
+            appendLog('server', evType, `${serverErr.title}: ${serverErr.detail ?? serverErr.message}`, parsed);
+            onNotify(`${serverErr.title}: ${serverErr.message}`);
             return;
           }
 
@@ -258,18 +338,66 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
       };
 
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
+        wsHadErrorRef.current = true;
         setStatus('error');
-        appendLog('system', 'ws.error', 'WebSocket error — check token TTL, host, or CORS/network policy.');
+        const wsErr = classifyWebSocketClose(1006, 'WebSocket transport or handshake error', true);
+        if (wsErr) setLastError(wsErr);
+        appendLog('system', 'ws.error', 'WebSocket error — check ephemeral token TTL, API host, or network policy.');
       };
 
       ws.onclose = (closeEv) => {
+        if (wsRef.current !== ws) return;
+        wsRef.current = null;
         stopMic();
-        setStatus('disconnected');
-        appendLog('system', 'ws.close', `Socket closed (code ${closeEv.code}${closeEv.reason ? `: ${closeEv.reason}` : ''})`);
+
+        if (manualCloseRef.current) {
+          manualCloseRef.current = false;
+          setStatus('disconnected');
+          setLastError(null);
+          appendLog('system', 'ws.close', `Socket closed cleanly (code ${closeEv.code})`);
+          return;
+        }
+
+        const closeError = classifyWebSocketClose(closeEv.code, closeEv.reason ?? '', wsHadErrorRef.current);
+        wsHadErrorRef.current = false;
+
+        if (closeError) {
+          setStatus('error');
+          setLastError(closeError);
+          appendLog(
+            'system',
+            'ws.close',
+            `Socket closed with error (code ${closeEv.code}${closeError.detail ? `: ${closeError.detail}` : ''})`,
+            {
+              category: closeError.category,
+              wsCloseCode: closeEv.code,
+              retryable: closeError.retryable,
+              autoRetryAllowed: shouldAutoRetryLiveError(closeError),
+              detail: closeError.detail,
+            }
+          );
+          onNotify(`${closeError.title}: ${closeError.message}`);
+        } else {
+          setStatus('disconnected');
+          setLastError(null);
+          appendLog('system', 'ws.close', `Socket closed (code ${closeEv.code})`);
+        }
       };
     } catch (err) {
+      const initErr: LiveSessionError = {
+        category: 'ws_network_or_close',
+        title: 'WebSocket Initialization Failed',
+        message: 'Could not open the Realtime WebSocket connection.',
+        guidance: 'Verify the API host URL and ephemeral token format.',
+        detail: maskSensitiveText(err instanceof Error ? err.message : String(err)),
+        retryable: false,
+        autoRetryAllowed: false,
+      };
       setStatus('error');
-      appendLog('system', 'ws.exception', `WebSocket initialization failed: ${String(err)}`);
+      setLastError(initErr);
+      appendLog('system', 'ws.exception', `WebSocket initialization failed: ${initErr.detail ?? ''}`);
+      onNotify(`${initErr.title}: ${initErr.message}`);
     }
   };
 
@@ -346,8 +474,9 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
   };
 
   const handleResendSessionUpdate = () => {
-    const payload = buildSessionUpdateEvent(config, { sanitize: false });
-    sendJson(payload, 'Sent updated session.update payload');
+    const wirePayload = buildSessionUpdateEvent(config, { sanitize: false });
+    const logPayload = buildSessionUpdateEvent(config, { sanitize: true });
+    sendJson(wirePayload, 'Sent updated session.update payload (secrets redacted in log)', logPayload);
   };
 
   const toggleExpand = (id: string) => {
@@ -372,8 +501,8 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
             Never paste raw <code className="font-mono">XAI_API_KEY</code> values into browser code. Mint a short-lived
             ephemeral token via <code className="font-mono">examples/token-server.mjs</code> (default{' '}
             <code className="font-mono">http://localhost:8787/session</code>) or paste a{' '}
-            <code className="font-mono">POST /v1/realtime/client_secrets</code> token below. Tokens stay in memory only
-            and are never persisted to localStorage or URLs.
+            <code className="font-mono">POST /v1/realtime/client_secrets</code> token below. Tokens stay in memory only,
+            are redacted from logs, and are never persisted to localStorage, sessionStorage, exports, or URLs.
           </p>
         </div>
       </div>
@@ -381,9 +510,12 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
       {/* Connection Card */}
       <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Radio className={`h-4 w-4 ${isConnected ? 'text-emerald-500 animate-pulse' : 'text-cyan-500'}`} />
             <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Live Realtime Connection</h2>
+            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-medium text-cyan-700 dark:text-cyan-300">
+              BYOK Live Mode • Real Network
+            </span>
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
                 status === 'connected'
@@ -398,15 +530,23 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
               {status}
             </span>
           </div>
-          <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-            {getRealtimeWsUrl(config)}
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+            <span>{getRealtimeWsUrl(config)}</span>
+            {conversationId && (
+              <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">
+                live-conv:{conversationId}
+              </span>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => setAuthMode('token_server')}
+            onClick={() => {
+              setAuthMode('token_server');
+              setLastError(null);
+            }}
             className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
               authMode === 'token_server'
                 ? 'border-cyan-500 bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
@@ -417,7 +557,10 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
           </button>
           <button
             type="button"
-            onClick={() => setAuthMode('direct_token')}
+            onClick={() => {
+              setAuthMode('direct_token');
+              setLastError(null);
+            }}
             className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
               authMode === 'direct_token'
                 ? 'border-cyan-500 bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
@@ -431,7 +574,8 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
         {authMode === 'token_server' ? (
           <div className="space-y-1.5">
             <label className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
-              Token Mint Endpoint (run <code className="font-mono">XAI_API_KEY=... node examples/token-server.mjs</code>)
+              Token Mint Endpoint (sends <code className="font-mono">apiHost: {config.apiHost}</code> &amp;{' '}
+              <code className="font-mono">expires_after: {clampEphemeralTokenTtl(config.ephemeralTokenTtlSeconds)}s</code>)
             </label>
             <input
               type="url"
@@ -453,6 +597,30 @@ export function ByokLiveConsolePanel({ config, onNotify }: ByokLiveConsolePanelP
               placeholder="Paste short-lived token (never stored)..."
               className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-900 dark:text-zinc-100 focus:border-cyan-500 focus:outline-none"
             />
+          </div>
+        )}
+
+        {lastError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-900 dark:text-rose-200 space-y-1"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                <span>{lastError.title}</span>
+              </div>
+              <span className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium">
+                {!lastError.retryable ? 'Permanent • Auto-retry off' : 'Manual retry only'}
+              </span>
+            </div>
+            <p className="opacity-95">{lastError.message}</p>
+            <p className="text-[11px] opacity-85">{lastError.guidance}</p>
+            {lastError.detail && (
+              <p className="rounded bg-black/5 dark:bg-black/30 px-2 py-1 font-mono text-[11px] break-all">
+                {lastError.detail}
+              </p>
+            )}
           </div>
         )}
 

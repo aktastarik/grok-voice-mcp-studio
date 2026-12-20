@@ -176,7 +176,7 @@ export function ProtocolSimulatorPanel({
 
   return (
     <div className="space-y-4">
-      {/* Hero: Live Conversation & Caption Preview */}
+      {/* Hero: Simulated Conversation & Caption Preview */}
       <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-gradient-to-br from-white via-zinc-50 to-cyan-50/40 dark:from-zinc-900/95 dark:via-zinc-950 dark:to-cyan-950/20 p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 dark:border-zinc-800/80 pb-3">
           <div className="flex items-center gap-3">
@@ -195,13 +195,13 @@ export function ProtocolSimulatorPanel({
               ))}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  Live Conversation &amp; Caption Preview
+                  Simulated Conversation &amp; Caption Preview
                 </h2>
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  Simulated Wire Trace
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                  Simulation Mode • Offline Trace
                 </span>
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -215,7 +215,7 @@ export function ProtocolSimulatorPanel({
                   {config.audio.output.codec} ({config.audio.output.transport})
                 </span>
                 <span className="rounded bg-zinc-200/70 dark:bg-zinc-800 px-1.5 py-0.5 font-mono">
-                  conv:{conversationId}
+                  sim-conv:{conversationId}
                 </span>
               </div>
             </div>

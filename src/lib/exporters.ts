@@ -1,4 +1,5 @@
 import type { StudioConfig } from '../types/grok';
+import { sanitizeConfigForExport } from './sanitize';
 import {
   buildClientSecretPayload,
   buildForceMessageEvent,
@@ -27,9 +28,10 @@ export interface ExportArtifact {
 }
 
 export function exportSessionJson(config: StudioConfig, sanitize: boolean): string {
-  const sessionUpdate = buildSessionUpdateEvent(config, { sanitize });
-  const forceMessage = buildForceMessageEvent(config);
-  const responseOverride = buildResponseOverrideEvent(config);
+  const effective = sanitize ? sanitizeConfigForExport(config) : config;
+  const sessionUpdate = buildSessionUpdateEvent(effective, { sanitize });
+  const forceMessage = buildForceMessageEvent(effective);
+  const responseOverride = buildResponseOverrideEvent(effective);
 
   return [
     '// 1. Send immediately after receiving `session.created`',
@@ -44,11 +46,12 @@ export function exportSessionJson(config: StudioConfig, sanitize: boolean): stri
 }
 
 export function exportTypeScriptBrowserClient(config: StudioConfig, sanitize: boolean): string {
-  const sessionUpdate = buildSessionUpdateEvent(config, { sanitize });
-  const forceMessage = buildForceMessageEvent(config);
-  const wsUrl = getRealtimeWsUrl(config);
-  const isInputBinary = config.audio.input.transport === 'binary';
-  const isOutputBinary = config.audio.output.transport === 'binary';
+  const effective = sanitize ? sanitizeConfigForExport(config) : config;
+  const sessionUpdate = buildSessionUpdateEvent(effective, { sanitize });
+  const forceMessage = buildForceMessageEvent(effective);
+  const wsUrl = getRealtimeWsUrl(effective);
+  const isInputBinary = effective.audio.input.transport === 'binary';
+  const isOutputBinary = effective.audio.output.transport === 'binary';
 
   return `/**
  * Grok Voice 3.0 Browser Realtime Client (TypeScript)
@@ -76,7 +79,14 @@ export class GrokVoiceBrowserClient {
 
   async connect(resumeConversationId?: string): Promise<void> {
     // 1. Mint short-lived ephemeral token from your backend
-    const res = await fetch(TOKEN_ENDPOINT, { method: 'POST' });
+    const res = await fetch(TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        apiHost: '${config.apiHost}',
+        expires_after: { seconds: ${config.ephemeralTokenTtlSeconds} },
+      }),
+    });
     if (!res.ok) throw new Error(\`Failed to mint ephemeral token: \${res.status}\`);
     const { client_secret } = (await res.json()) as { client_secret: { value: string } };
 
@@ -374,16 +384,17 @@ server.listen(PORT, '127.0.0.1', () => {
 `;
 }
 
-export function exportOpenAiMigrationDiff(config: StudioConfig): string {
-  const voice = getActiveVoice(config);
+export function exportOpenAiMigrationDiff(config: StudioConfig, sanitize = true): string {
+  const effective = sanitize ? sanitizeConfigForExport(config) : config;
+  const voice = getActiveVoice(effective);
   return `--- openai-realtime-client.ts
 +++ grok-voice-3.0-client.ts
 @@ WebSocket Endpoint & Ephemeral Auth @@
 - const WS_URL = "wss://api.openai.com/v1/realtime?model=gpt-realtime";
 - const TOKEN_URL = "https://api.openai.com/v1/realtime/sessions";
 - const ws = new WebSocket(WS_URL, ["realtime", "openai-insecure-api-key." + token]);
-+ const WS_URL = "${getRealtimeWsUrl(config)}";
-+ const TOKEN_URL = "${getRestEndpoint(config, '/v1/realtime/client_secrets')}";
++ const WS_URL = "${getRealtimeWsUrl(effective)}";
++ const TOKEN_URL = "${getRestEndpoint(effective, '/v1/realtime/client_secrets')}";
 + const ws = new WebSocket(WS_URL, ["xai-client-secret." + token]);
 
 @@ session.update Configuration @@
@@ -395,20 +406,20 @@ export function exportOpenAiMigrationDiff(config: StudioConfig): string {
 -     "output_audio_format": "pcm16",
 -     "input_audio_transcription": { "model": "whisper-1", "language": "es" },
 +     "voice": "${voice}",
-+     "reasoning": { "effort": "${config.reasoningEffort}" },
-+     "resumption": { "enabled": ${config.resumption.enabled} },
++     "reasoning": { "effort": "${effective.reasoningEffort}" },
++     "resumption": { "enabled": ${effective.resumption.enabled} },
 +     "audio": {
 +       "input": {
-+         "format": { "type": "${config.audio.input.codec}"${config.audio.input.codec === 'audio/pcm' ? `, "rate": ${config.audio.input.rate}` : ''} },
-+         "transport": "${config.audio.input.transport}",
++         "format": { "type": "${effective.audio.input.codec}"${effective.audio.input.codec === 'audio/pcm' ? `, "rate": ${effective.audio.input.rate}` : ''} },
++         "transport": "${effective.audio.input.transport}",
 +         "transcription": {
-+           "model": "grok-transcribe"${config.audio.input.transcription.language_hint ? `, "language_hint": "${config.audio.input.transcription.language_hint}"` : ''} // Note: bare 'es' & 'pt' rejected; use es-MX/es-ES, pt-BR/pt-PT
++           "model": "grok-transcribe"${effective.audio.input.transcription.language_hint ? `, "language_hint": "${effective.audio.input.transcription.language_hint}"` : ''} // Note: bare 'es' & 'pt' rejected; use es-MX/es-ES, pt-BR/pt-PT
 +         }
 +       },
 +       "output": {
-+         "format": { "type": "${config.audio.output.codec}"${config.audio.output.codec === 'audio/pcm' ? `, "rate": ${config.audio.output.rate}` : config.audio.output.codec === 'audio/opus' ? `, "ptime_ms": ${config.audio.output.ptime_ms}` : ''} },
-+         "transport": "${config.audio.output.transport}",
-+         "speed": ${config.audio.output.speed}
++         "format": { "type": "${effective.audio.output.codec}"${effective.audio.output.codec === 'audio/pcm' ? `, "rate": ${effective.audio.output.rate}` : effective.audio.output.codec === 'audio/opus' ? `, "ptime_ms": ${effective.audio.output.ptime_ms}` : ''} },
++         "transport": "${effective.audio.output.transport}",
++         "speed": ${effective.audio.output.speed}
 +       }
 +     },
 +     "replace": { "xAI": "ex-A-I" } // Spoken-only pronunciation overrides (respelling or /IPA/)
@@ -437,24 +448,25 @@ export function exportOpenAiMigrationDiff(config: StudioConfig): string {
 +   item: {
 +     type: "force_message",
 +     role: "assistant",
-+     interruptible: ${config.forceMessage.interruptible},
-+     content: [{ type: "output_text", text: ${JSON.stringify(config.forceMessage.text)} }]
++     interruptible: ${effective.forceMessage.interruptible},
++     content: [{ type: "output_text", text: ${JSON.stringify(effective.forceMessage.text)} }]
 +   }
 + }));
 `;
 }
 
-export function exportRestTtsSnippet(config: StudioConfig): string {
-  const voice = getActiveVoice(config);
-  const ttsUrl = getRestEndpoint(config, '/v1/tts');
-  const voicesUrl = getRestEndpoint(config, '/v1/tts/voices');
+export function exportRestTtsSnippet(config: StudioConfig, sanitize = true): string {
+  const effective = sanitize ? sanitizeConfigForExport(config) : config;
+  const voice = getActiveVoice(effective);
+  const ttsUrl = getRestEndpoint(effective, '/v1/tts');
+  const voicesUrl = getRestEndpoint(effective, '/v1/tts/voices');
   const payload = {
-    text: config.restTts.text,
+    text: effective.restTts.text,
     voice_id: voice,
-    language: config.audio.input.transcription.language_hint || 'en',
+    language: effective.audio.input.transcription.language_hint || 'en',
     output_format: {
-      codec: config.restTts.codec,
-      sample_rate: config.restTts.sampleRate,
+      codec: effective.restTts.codec,
+      sample_rate: effective.restTts.sampleRate,
     },
   };
 
@@ -520,7 +532,7 @@ export function buildAllExports(config: StudioConfig, sanitize: boolean): Export
       filename: 'openai-to-grok-voice.diff',
       language: 'diff',
       description: 'Side-by-side migration diff from OpenAI Realtime API to Grok Voice 3.0.',
-      code: exportOpenAiMigrationDiff(config),
+      code: exportOpenAiMigrationDiff(config, sanitize),
     },
     {
       id: 'rest-tts',
@@ -528,7 +540,7 @@ export function buildAllExports(config: StudioConfig, sanitize: boolean): Export
       filename: 'grok-tts.ts',
       language: 'typescript',
       description: 'REST TTS synthesis snippet with interactive Grok Voice speech tags.',
-      code: exportRestTtsSnippet(config),
+      code: exportRestTtsSnippet(config, sanitize),
     },
   ];
 }

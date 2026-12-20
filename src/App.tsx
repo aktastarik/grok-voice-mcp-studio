@@ -71,7 +71,7 @@ export default function App() {
     const nextId = getNextTabId(RIGHT_TAB_IDS, currentId, e.key);
     if (!nextId) return;
     e.preventDefault();
-    setRightTab(nextId);
+    handleSelectRightTab(nextId);
     rightTabRefs.current[nextId]?.focus();
   };
   const [mobilePane, setMobilePane] = useState<'builder' | 'workspace'>('workspace');
@@ -147,6 +147,18 @@ export default function App() {
   const enabledToolCount = useMemo(() => config.tools.filter((t) => t.enabled).length, [config.tools]);
 
   const notify = (message: string) => setToast(message);
+
+  const handleSelectRightTab = (nextTab: RightTab) => {
+    if (nextTab !== rightTab) {
+      if (nextTab !== 'simulator') {
+        setIsPlaying(false);
+      }
+      if (rightTab === 'live' || nextTab === 'live') {
+        setToast(null);
+      }
+      setRightTab(nextTab);
+    }
+  };
 
   const updateConfig = (updater: (prev: StudioConfig) => StudioConfig) => {
     setConfig((prev) => updater(prev));
@@ -240,7 +252,7 @@ export default function App() {
     setSimEvents(nextEvents);
     setVisibleCount(Math.min(nextEvents.length, startAt + 1));
     setIsPlaying(true);
-    setRightTab('simulator');
+    handleSelectRightTab('simulator');
     setMobilePane('workspace');
   };
 
@@ -272,7 +284,7 @@ export default function App() {
         errorCount={errorCount}
         warningCount={warningCount}
         onOpenValidator={() => {
-          setRightTab('validator');
+          handleSelectRightTab('validator');
           setMobilePane('workspace');
         }}
         theme={theme}
@@ -409,7 +421,7 @@ export default function App() {
                   aria-selected={isActive}
                   aria-controls={`right-tabpanel-${tab.id}`}
                   tabIndex={isActive ? 0 : -1}
-                  onClick={() => setRightTab(tab.id)}
+                  onClick={() => handleSelectRightTab(tab.id)}
                   onKeyDown={(e) => handleRightTabKeyDown(e, tab.id)}
                   className={`flex flex-1 min-w-[130px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${TAB_FOCUS_RING} ${
                     isActive

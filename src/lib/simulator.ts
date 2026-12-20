@@ -43,7 +43,7 @@ function nextEvent(
 }
 
 export function generateInitialTrace(config: StudioConfig): { events: SimulatedEvent[]; conversationId: string } {
-  const conversationId = 'conv_grok3_9a4f2c1e';
+  const conversationId = 'conv_sim_grok3_9a4f2c1e';
   const cursor: TraceCursor = { index: 0, timeMs: 0, turnSeq: 0, conversationId };
   const events: SimulatedEvent[] = [];
   const voice = getActiveVoice(config);
@@ -75,7 +75,7 @@ export function generateInitialTrace(config: StudioConfig): { events: SimulatedE
         type: 'session.created',
         event_id: 'evt_srv_001',
         session: {
-          id: 'sess_grok_01j9x7m2',
+          id: 'sess_sim_grok_01j9x7m2',
           conversation_id: conversationId,
           model: config.model,
           voice: 'eve',
@@ -370,8 +370,8 @@ function buildActionEvents(
           type: 'session.created',
           resumed: config.resumption.enabled,
           session: {
-            id: 'sess_grok_resumed_02',
-            conversation_id: config.resumption.enabled ? cursor.conversationId : 'conv_grok3_fresh_new',
+            id: 'sess_sim_grok_resumed_02',
+            conversation_id: config.resumption.enabled ? cursor.conversationId : 'conv_sim_grok3_fresh_new',
             resumption: { enabled: config.resumption.enabled },
           },
         },
@@ -726,7 +726,7 @@ function buildActionEvents(
           type: 'response.mcp_call.completed',
           server_label: mcp.server_label,
           name: toolName,
-          output: JSON.stringify({ status: 'ok', result: 'Verified live state from Remote MCP server.' }),
+          output: JSON.stringify({ status: 'ok', result: 'Simulated state from Remote MCP server.' }),
         },
         mcpBadge: {
           serverLabel: mcp.server_label,
